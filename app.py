@@ -1,46 +1,61 @@
-from fastapi import FastAPI, UploadFile, File
-from fastapi.responses import JSONResponse
-from ultralytics import YOLO
+import logging
+from functools import lru_cache
+
 import cv2
 import numpy as np
+from fastapi import FastAPI, File, HTTPException, UploadFile
 
-app = FastAPI()
-model = YOLO('yolov8n.pt')
-def load_model():
-    global model
-    if model is None:
-        model = YOLO('yolov8n.pt')
+logger = logging.getLogger(__name__)
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+app = FastAPI(title="Object Detection API")
+
+
+@lru_cache(maxsize=1)
+def get_model():
+    """Load YOLOv8 on the first detection, then reuse it."""
+    from ultralytics import YOLO
+
+    return YOLO("yolov8n.pt")
+
+
+# A plain `def`, so FastAPI runs it in a worker thread and slow inference
+# doesn't block other requests such as /health/.
 @app.post("/detect")
-async def detect_objects(file: UploadFile = File(...)):
+def detect_objects(file: UploadFile = File(...)):
+    image_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(image_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image is larger than 10 MB")
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="File is empty")
+
     try:
-        load_model()  # Lazy load on first inference request
+        img = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
+    except cv2.error:
+        img = None
+    if img is None:
+        raise HTTPException(status_code=400, detail="File is not a valid image")
 
-        image_bytes = await file.read()
-        np_arr = np.frombuffer(image_bytes, np.uint8)
-        img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-        if img is None:
-            return JSONResponse(content={"error": "image not valid"}, status_code=400)
-
-        results = model(img)
-        result = results[0]
-
-        boxes = result.boxes
-        class_names = model.names
-
-        detections = []
-        for box, cls, conf in zip(boxes.xyxy, boxes.cls, boxes.conf):
-            x1, y1, x2, y2 = map(float, box)
-            detections.append({
-                "class": class_names[int(cls)],
+    try:
+        model = get_model()
+        boxes = model(img)[0].boxes
+        detections = [
+            {
+                "class": model.names[int(cls)],
                 "confidence": float(conf),
-                "box": [x1, y1, x2, y2]
-            })
+                "box": [float(v) for v in box],
+            }
+            for box, cls, conf in zip(boxes.xyxy, boxes.cls, boxes.conf)
+        ]
+    except Exception:
+        # Full details go to the server log, not to the client
+        logger.exception("Detection failed")
+        raise HTTPException(status_code=500, detail="Detection failed")
 
-        return {"detections": detections}
+    return {"detections": detections}
 
-    except Exception as e:
-        print(f"Error during detection: {e}")
-        return JSONResponse(content={"error": "Internal server error", "message": str(e)}, status_code=500)
+
 @app.get("/health/")
-async def health_check():
+def health_check():
     return {"status": "ok"}

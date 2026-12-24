@@ -1,0 +1,10 @@
+fastapi>=0.110
+uvicorn>=0.27
+python-multipart
+ultralytics>=8
+opencv-python
+numpy
+
+# tests
+pytest
+httpx
