@@ -1,84 +1,60 @@
-# image-classifier
-Object Detection API using YOLOv8 and FastAPI
-Project Overview
-This project implements a REST API for real-time object detection on images using the YOLOv8 computer vision model. The API accepts image uploads and returns detected objects with bounding boxes, class labels, and confidence scores.
+# Object Detection API
 
-Key technologies:
+A REST API that finds objects in an uploaded image, built with FastAPI and a pretrained YOLOv8 nano model (`yolov8n.pt`). The model is used as published by Ultralytics; it was not trained or fine-tuned here.
 
-YOLOv8: State-of-the-art object detection model.
+## Run it
 
-FastAPI: Fast, asynchronous web framework for building APIs.
-
-OpenCV: Used for image processing.
-
-Python: Core programming language.
-
-Features
-Upload images via a single /detect POST endpoint.
-
-Real-time detection using a pretrained YOLOv8 model.
-
-Returns JSON response with objects detected, bounding box coordinates, and confidence.
-
-Lazy loads the YOLOv8 model to improve API startup time.
-
-Exception handling to gracefully handle errors and send informative responses.
-
-Getting Started
-Prerequisites
-Python 3.8+
-
-Install required Python packages:
-
-bash
-pip install fastapi uvicorn opencv-python ultralytics numpy
-Running the API
-Clone the repository or download the project files.
-
-Run the FastAPI server:
-
-bash
+```bash
+pip install -r requirements.txt
 uvicorn app:app --reload
-Access the interactive API docs in your browser at:
+```
 
-text
-http://127.0.0.1:8000/docs
-Use the /detect endpoint to upload images and get JSON results.
+Open http://127.0.0.1:8000/docs to try it in the browser. The model weights download on the first detection.
 
-Usage Example
-The /detect endpoint accepts multipart form data with an image file.
+## Endpoints
 
-The response JSON contains a list of detected objects with class names, bounding box coordinates, and confidence scores.
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/detect` | Takes an image (form field `file`, up to 10 MB) and returns the detected objects |
+| GET | `/health/` | Returns `{"status": "ok"}` |
 
-Sample response:
+```bash
+curl -F "file=@street.jpg" http://127.0.0.1:8000/detect
+```
 
-json
+Response format (example values):
+
+```json
 {
   "detections": [
-    {
-      "class": "person",
-      "confidence": 0.98,
-      "box": [100.5, 200.2, 300.3, 500.7]
-    },
-    {
-      "class": "bicycle",
-      "confidence": 0.87,
-      "box": [400.1, 300.4, 600.2, 500.8]
-    }
+    {"class": "person", "confidence": 0.98, "box": [100.5, 200.2, 300.3, 500.7]}
   ]
 }
-Project Structure
-app.py: Main FastAPI app with the detect endpoint.
+```
 
-YOLOv8 model is lazy-loaded for efficiency.
+`box` is `[x1, y1, x2, y2]` in pixels: the top-left and bottom-right corners.
 
-Exception handling included to manage errors during image processing and inference.
+| Status | Meaning |
+|---|---|
+| 400 | The file is empty or isn't a valid image |
+| 413 | The file is larger than 10 MB |
+| 500 | Detection failed; details are in the server log |
 
-Next Steps and Enhancements
-Add endpoint to return annotated images with bounding boxes drawn.
+## How it works
 
-Add authentication and rate-limiting.
+- The model loads on the first detection and is then reused, so the server starts quickly.
+- Detection runs in a worker thread, so a slow image doesn't block other requests.
 
-Integrate with a front-end interface.
+## Tests
 
-Deploy API using Docker and cloud services.
+```bash
+pytest
+```
+
+The tests use a stand-in model, so they don't download any weights.
+
+## Next steps
+
+- Return the image with the boxes drawn on it
+- Add authentication and rate limiting
+- Package it with Docker
